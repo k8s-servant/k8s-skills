@@ -16,7 +16,7 @@ description: >-
 license: Apache-2.0
 metadata:
   verified-with: "kubernetes 1.37"
-  verified-on: "2026-11-11"
+  verified-on: "2026-12-04"
 ---
 
 # Cluster review
@@ -36,7 +36,9 @@ The commands use placeholders: `my-namespace`, `my-app`, `my-node`. Replace them
 the real names. Cluster-wide checks need read access to nodes, PersistentVolumes and
 the RBAC objects, which the built-in `view` role leaves out. If a command is forbidden,
 do not treat it as "nothing found": put the check in the report's Skipped section with
-the command for the user to run.
+the command for the user to run. A command that lists several kinds at once
+(`get deployments,statefulsets,daemonsets`) can print some kinds and refuse others: the
+refused kinds go to Skipped the same way.
 
 ## When to use
 
@@ -79,19 +81,20 @@ kubectl get daemonsets -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.
 
 ```bash
 kubectl get deployments,statefulsets -A -o custom-columns='KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,REPLICAS:.spec.replicas'
-kubectl get deployments,statefulsets,daemonsets -A -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.namespace}/{.metadata.name}{"\n"}{range .spec.template.spec.containers[*]}{"  "}{.name}{" readiness="}{.readinessProbe}{" requests="}{.resources.requests}{"\n"}{end}{end}'
+kubectl get deployments,statefulsets,daemonsets -A -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.namespace}/{.metadata.name}{"\n"}{range .spec.template.spec.containers[*]}{"  "}{.name}{" readiness="}{.readinessProbe}{" requests="}{.resources.requests}{" limits="}{.resources.limits}{"\n"}{end}{end}'
 kubectl get pdb -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" allowed="}{.status.disruptionsAllowed}{" healthy="}{.status.currentHealthy}/{.status.desiredHealthy}{" expected="}{.status.expectedPods}{" minAvailable="}{.spec.minAvailable}{" maxUnavailable="}{.spec.maxUnavailable}{"\n"}{end}'
 kubectl get pods -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].kind,OWNER_NAME:.metadata.ownerReferences[0].name,NODE:.spec.nodeName,PHASE:.status.phase'
+kubectl get replicasets -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,DEPLOYMENT:.metadata.ownerReferences[0].name,REPLICAS:.spec.replicas'
 ```
 
 **2. Security**: what pods may do, Pod Security labels, cluster-admin, NetworkPolicies
 and image tags.
 
 ```bash
-kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" owner="}{.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].name}{" pod.runAsNonRoot="}{.spec.securityContext.runAsNonRoot}{" pod.runAsUser="}{.spec.securityContext.runAsUser}{" hostNetwork="}{.spec.hostNetwork}{" hostPID="}{.spec.hostPID}{" hostIPC="}{.spec.hostIPC}{" hostPath="}{.spec.volumes[*].hostPath.path}{"\n"}{range .spec.containers[*]}{"  "}{.name}{" image="}{.image}{" privileged="}{.securityContext.privileged}{" allowPrivilegeEscalation="}{.securityContext.allowPrivilegeEscalation}{" runAsNonRoot="}{.securityContext.runAsNonRoot}{" runAsUser="}{.securityContext.runAsUser}{"\n"}{end}{end}'
+kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" owner="}{.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].name}{" pod.runAsNonRoot="}{.spec.securityContext.runAsNonRoot}{" pod.runAsUser="}{.spec.securityContext.runAsUser}{" hostNetwork="}{.spec.hostNetwork}{" hostPID="}{.spec.hostPID}{" hostIPC="}{.spec.hostIPC}{" hostPath="}{.spec.volumes[*].hostPath.path}{"\n"}{range .spec.initContainers[*]}{"  init "}{.name}{" image="}{.image}{" privileged="}{.securityContext.privileged}{" allowPrivilegeEscalation="}{.securityContext.allowPrivilegeEscalation}{" runAsNonRoot="}{.securityContext.runAsNonRoot}{" runAsUser="}{.securityContext.runAsUser}{" hostPort="}{.ports[*].hostPort}{"\n"}{end}{range .spec.containers[*]}{"  "}{.name}{" image="}{.image}{" privileged="}{.securityContext.privileged}{" allowPrivilegeEscalation="}{.securityContext.allowPrivilegeEscalation}{" runAsNonRoot="}{.securityContext.runAsNonRoot}{" runAsUser="}{.securityContext.runAsUser}{" hostPort="}{.ports[*].hostPort}{"\n"}{end}{end}'
 kubectl get namespaces -o jsonpath='{range .items[*]}{.metadata.name}{" enforce="}{.metadata.labels.pod-security\.kubernetes\.io/enforce}{" warn="}{.metadata.labels.pod-security\.kubernetes\.io/warn}{"\n"}{end}'
 kubectl get clusterrolebindings -o jsonpath='{range .items[*]}{.metadata.name}{" role="}{.roleRef.name}{" subjects="}{.subjects}{"\n"}{end}'
-kubectl get rolebindings -A -o jsonpath='{range .items[?(@.roleRef.name=="cluster-admin")]}{.metadata.namespace}/{.metadata.name}{" subjects="}{.subjects}{"\n"}{end}'
+kubectl get rolebindings -A -o jsonpath='{range .items[?(@.roleRef.kind=="ClusterRole")]}{.metadata.namespace}/{.metadata.name}{" role="}{.roleRef.name}{" subjects="}{.subjects}{"\n"}{end}'
 kubectl get clusterroles -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.rules}{"\n"}{end}'
 kubectl get networkpolicies -A
 ```
@@ -120,7 +123,8 @@ kubectl get cronjobs -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.m
 
 Each check, what it means, and when it is fine (Kubernetes 1.37). Report a finding
 once per workload (Deployment, StatefulSet, DaemonSet, CronJob), not once per pod: group
-pods by their owner, and for a ReplicaSet name the Deployment it belongs to. A pod with
+pods by their owner, and for a ReplicaSet name the Deployment it belongs to (the
+`DEPLOYMENT` column of the ReplicaSet command). A pod with
 no owner (a debug pod someone started by hand, for example) is reported by its own name, as
 a bare pod: nothing recreates it, which is a finding of its own.
 
@@ -133,9 +137,12 @@ a bare pod: nothing recreates it, which is a finding of its own.
 - **No readiness probe**: the Service sends traffic to a pod as soon as it starts, and
   keeps sending it while the app cannot answer. A missing liveness probe is not a
   finding. Fine for workers that take no traffic through a Service.
-- **No CPU or memory requests**: the scheduler places the pod as if it needs nothing,
-  and it is the first to be evicted under node pressure (QoS BestEffort). Fine for
-  rare one-off pods.
+- **No requests** (a container with neither a CPU nor a memory request, and no limits,
+  which would set the requests to the same values): the scheduler places the pod as if
+  it needs nothing, and it is the first to be evicted under node pressure (QoS
+  BestEffort). Fine for rare one-off pods. A container with only one of the two is a
+  lesser point: name the missing one in the same workload's line, not as a finding of
+  its own.
 - **A PDB with `allowed=0` while every pod is healthy**: no pod it selects can be
   evicted, so a drain waits on it forever. Report it in one line and point to
   `k8s-upgrade-readiness`. **A PDB with `expected=0`**: it matches no pod; stale.
@@ -146,8 +153,10 @@ a bare pod: nothing recreates it, which is a finding of its own.
 
 ### Security
 
-- **`privileged=true`**, **`hostNetwork`, `hostPID`, `hostIPC`** or a **`hostPath`
-  volume**: the container can reach the node and everything on it. Fine for node agents
+- **`privileged=true`**, **`hostNetwork`, `hostPID`, `hostIPC`**, a **`hostPath`
+  volume** or a **`hostPort`**: the container can reach the node and everything on it
+  (a `hostPort` opens a port on the node's own address). Init containers count the same
+  as the others (`init` lines). Fine for node agents
   that need it (CNI, CSI, log and metrics collectors), usually DaemonSets in an add-on
   namespace.
 - **`allowPrivilegeEscalation` not `false`**, or **running as root** (`runAsNonRoot` not
@@ -163,7 +172,10 @@ a bare pod: nothing recreates it, which is a finding of its own.
   system and add-on namespaces**: that subject can do anything, including read every
   Secret. Installer defaults (kubeadm's `kubeadm:cluster-admins` group, a managed
   cloud's admin group, a ServiceAccount of `kube-system` or of an add-on namespace) are
-  fine if intended: name them as such, not as a problem.
+  fine if intended: name them as such, not as a problem. To find the wildcard roles, take
+  each ClusterRole with a rule whose `verbs` and `resources` both hold `*` (`cluster-admin`
+  is one), then look for its name after `role=` in the ClusterRoleBinding and RoleBinding
+  output. A RoleBinding gives that power in its own namespace only.
 - **A namespace with workloads and no NetworkPolicy**: every pod can reach every other
   pod. A finding only when the CNI enforces NetworkPolicy. Decide from the CNI's
   DaemonSet (step 0; an operator-installed Calico runs in `calico-system`, Flannel in
@@ -235,13 +247,15 @@ kubectl patch deployment my-app -n my-namespace --type=json -p '[{"op": "add", "
 # Undo: kubectl rollout undo deployment my-app -n my-namespace
 ```
 
-Let one pod of a PDB be evicted:
+Let one pod of a PDB be evicted. The patch works whether the PDB sets `minAvailable`
+or `maxUnavailable: 0`; the undo puts back the field and value it had (here
+`minAvailable: 1`; for the other form, `{"spec": {"maxUnavailable": 0}}`):
 
 > Proposed fix: review before running. The agent does not run this.
 
 ```bash
-kubectl patch pdb my-app -n my-namespace --type=json -p '[{"op": "remove", "path": "/spec/minAvailable"}, {"op": "add", "path": "/spec/maxUnavailable", "value": 1}]'
-# Undo: kubectl patch pdb my-app -n my-namespace --type=json -p '[{"op": "remove", "path": "/spec/maxUnavailable"}, {"op": "add", "path": "/spec/minAvailable", "value": 1}]'
+kubectl patch pdb my-app -n my-namespace --type=merge -p '{"spec": {"minAvailable": null, "maxUnavailable": 1}}'
+# Undo: kubectl patch pdb my-app -n my-namespace --type=merge -p '{"spec": {"maxUnavailable": null, "minAvailable": 1}}'
 ```
 
 Drop privileges from a container (only once its owner confirms the app runs without
