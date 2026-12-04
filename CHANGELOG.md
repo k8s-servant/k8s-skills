@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/k8s-servant/k8s-skills/compare/v0.10.0...v0.11.0) (2026-12-04)
+
+
+### Features
+
+* **skills:** add k8s-cluster-review ([#109](https://github.com/k8s-servant/k8s-skills/issues/109)) ([74d5a21](https://github.com/k8s-servant/k8s-skills/commit/74d5a211e1bf7cd3696b4a5ba2110d24a49f3ae7))
+
+
+### Bug fixes
+
+* **skills:** close the k8s-cluster-review follow-ups from [#109](https://github.com/k8s-servant/k8s-skills/issues/109) ([#119](https://github.com/k8s-servant/k8s-skills/issues/119)) ([fbd677d](https://github.com/k8s-servant/k8s-skills/commit/fbd677d15ff4819525521373ad883cd2c6532a37))
+
 ## [0.10.0](https://github.com/k8s-servant/k8s-skills/compare/v0.9.0...v0.10.0) (2026-11-08)
 
 
